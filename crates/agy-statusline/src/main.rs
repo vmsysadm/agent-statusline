@@ -76,17 +76,19 @@ fn main() {
         return;
     }
 
-    // Emit terminal tab title escape sequence (OSC 0 / OSC 7) directly to console
-    if let Some(title_seq) =
-        title::build_terminal_title_sequence(&data, &cfg, &home_path, &activity)
-    {
-        title::emit_title_to_terminal(&title_seq);
-    }
-
     let theme = theme::Theme::new(&data, &cfg);
     let output_lines = layout::render_statusline(&data, &cfg, &theme, yolo_from_json, &home_path);
 
     for line in output_lines {
         let _ = writeln!(handle, "{}", line);
+    }
+    let _ = handle.flush();
+
+    // Emit terminal tab title escape sequence (OSC 0 / OSC 7) directly to console after
+    // stdout is flushed, so Windows FreeConsole/AttachConsole cannot interfere with output.
+    if let Some(title_seq) =
+        title::build_terminal_title_sequence(&data, &cfg, &home_path, &activity)
+    {
+        title::emit_title_to_terminal(&title_seq);
     }
 }

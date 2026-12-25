@@ -53,19 +53,49 @@ fn is_headless(cmdline: &str) -> bool {
     })
 }
 
-/// True when this statusline invocation is allowed to repaint the terminal title.
+/// Decision on whether and where this statusline invocation may paint the terminal title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TitleTarget {
+    /// A headless agy ancestor owns this invocation — never touch any console.
+    Suppressed,
+    /// Allowed to paint the terminal title. `agy_pids` lists every invoking `agy` ancestor
+    /// (nearest first) so Windows can reattach to its console when the CLI spawns statusline
+    /// commands with `CREATE_NO_WINDOW` (which otherwise gives the child a private hidden
+    /// console whose `CONOUT$` writes vanish on exit).
+    Allowed { agy_pids: Vec<u32> },
+}
+
+/// Resolve title ownership from the invoking ancestor chain (excluding the statusline itself).
+fn resolve_title_target(ancestors: &[procinfo::ProcessEntry]) -> TitleTarget {
+    let mut agy_pids = Vec::new();
+
+    for entry in ancestors {
+        if let Some(cmd) = entry.cmdline.as_deref() {
+            if is_agy_cli(cmd) {
+                if is_headless(cmd) {
+                    return TitleTarget::Suppressed;
+                }
+                agy_pids.push(entry.pid);
+            }
+        }
+    }
+
+    TitleTarget::Allowed { agy_pids }
+}
+
+/// Decide whether this statusline invocation is allowed to repaint the terminal title, and
+/// identify any interactive `agy` ancestor PIDs whose console it may need to reattach to.
 ///
-/// Falls back to `true` whenever no headless agy ancestor is found — a manual run, a
-/// non-Windows build, or a chain link that could not be opened. That keeps the previous
-/// behaviour for every case the walk cannot speak to, and only suppresses a write when a
-/// borrowed console is positively identified.
-pub(crate) fn owns_terminal_title() -> bool {
-    // Index 0 is the statusline itself; every entry above it is a potential invoker.
-    !procinfo::ancestry(MAX_DEPTH)
-        .iter()
-        .skip(1)
-        .filter_map(|e| e.cmdline.as_deref())
-        .any(|c| is_agy_cli(c) && is_headless(c))
+/// Falls back to `Allowed { agy_pids: [] }` whenever no headless agy ancestor is found — a
+/// manual run, a non-Windows build, or a chain link that could not be opened. That keeps the
+/// previous behaviour for every case the walk cannot speak to, and only suppresses a write
+/// when a borrowed console is positively identified.
+pub(crate) fn title_target() -> TitleTarget {
+    let chain = procinfo::ancestry(MAX_DEPTH);
+    if chain.len() <= 1 {
+        return TitleTarget::Allowed { agy_pids: Vec::new() };
+    }
+    resolve_title_target(&chain[1..])
 }
 
 #[cfg(test)]
@@ -74,19 +104,39 @@ mod tests {
 
     const AGY: &str = r#""C:\Users\u\AppData\Local\agy\bin\agy.exe""#;
 
+    fn entries(ancestors: &[&str]) -> Vec<procinfo::ProcessEntry> {
+        ancestors
+            .iter()
+            .enumerate()
+            .map(|(i, c)| procinfo::ProcessEntry {
+                pid: 1000 + i as u32,
+                cmdline: Some((*c).to_string()),
+            })
+            .collect()
+    }
+
     fn owns(ancestors: &[&str]) -> bool {
-        !ancestors.iter().any(|c| is_agy_cli(c) && is_headless(c))
+        !matches!(resolve_title_target(&entries(ancestors)), TitleTarget::Suppressed)
     }
 
     #[test]
     fn test_ownership_decision() {
-        assert!(owns(&[AGY]));
+        assert_eq!(
+            resolve_title_target(&entries(&[AGY])),
+            TitleTarget::Allowed { agy_pids: vec![1000] }
+        );
         assert!(owns(&[&format!("{} --continue", AGY)]));
         assert!(owns(&[&format!("{} --prompt-interactive \"hi\"", AGY)]));
         assert!(owns(&[&format!("{} -i \"use --print later\"", AGY)]));
-        assert!(owns(&["pwsh -p", AGY]));
+        assert_eq!(
+            resolve_title_target(&entries(&["pwsh -p", AGY])),
+            TitleTarget::Allowed { agy_pids: vec![1001] }
+        );
         assert!(owns(&[AGY, "git log -p"]));
-        assert!(owns(&[]));
+        assert_eq!(
+            resolve_title_target(&entries(&[])),
+            TitleTarget::Allowed { agy_pids: vec![] }
+        );
 
         // Headless eval children and descendants never touch the console title.
         assert!(!owns(&[&format!("{} -p \"eval case 3\"", AGY)]));
@@ -96,7 +146,10 @@ mod tests {
 
     #[test]
     fn test_self_fork_still_owns_title() {
-        assert!(owns(&[AGY, AGY]));
+        assert_eq!(
+            resolve_title_target(&entries(&[AGY, AGY])),
+            TitleTarget::Allowed { agy_pids: vec![1000, 1001] }
+        );
         assert!(owns(&[
             &format!("{} --continue", AGY),
             &format!("{} --continue", AGY),

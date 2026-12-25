@@ -150,29 +150,91 @@ pub(crate) fn build_terminal_title_sequence(
     Some(seq)
 }
 
+fn write_to_console_device(device: &str, seq: &str) -> bool {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+
+    OpenOptions::new()
+        .write(true)
+        .open(device)
+        .map(|mut out| out.write_all(seq.as_bytes()).and_then(|_| out.flush()).is_ok())
+        .unwrap_or(false)
+}
+
+/// True when any of `target_pids` is already attached to our current Windows console.
+#[cfg(windows)]
+fn shares_console_with(target_pids: &[u32]) -> bool {
+    use windows_sys::Win32::System::Console::GetConsoleProcessList;
+
+    let mut buf = vec![0u32; 64];
+    let mut count = unsafe { GetConsoleProcessList(buf.as_mut_ptr(), buf.len() as u32) };
+    if count == 0 {
+        return false;
+    }
+    if count as usize > buf.len() {
+        buf.resize(count as usize, 0);
+        count = unsafe { GetConsoleProcessList(buf.as_mut_ptr(), buf.len() as u32) };
+        if count == 0 {
+            return false;
+        }
+    }
+    let slice = &buf[..(count as usize).min(buf.len())];
+    target_pids.iter().any(|pid| slice.contains(pid))
+}
+
+/// Detach from any private hidden console (e.g. from `CREATE_NO_WINDOW`), attach to the
+/// invoking `agy` process's real console, write the OSC sequence to `CONOUT$`, and detach.
+#[cfg(windows)]
+fn emit_via_ancestor_console(agy_pids: &[u32], seq: &str) {
+    use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole};
+
+    unsafe {
+        let _ = FreeConsole();
+    }
+
+    for &pid in agy_pids {
+        let attached = unsafe { AttachConsole(pid) };
+        if attached != 0 {
+            let _ = write_to_console_device("CONOUT$", seq);
+            unsafe {
+                let _ = FreeConsole();
+            }
+            return;
+        }
+    }
+}
+
 /// Directly emit an escape sequence to the active console buffer (`CONOUT$` on Windows / `/dev/tty` on Unix).
 /// This bypasses parent process stdout capture (e.g. TUI frameworks like BubbleTea that pipe stdout into a cell buffer).
 /// Falls back to stderr only when the console cannot be opened, and only if stderr is itself a terminal --
 /// the host captures stderr for error reporting, so escape bytes must never leak into its logs.
 ///
+/// On Windows, when `agy` launches statusline commands with `CREATE_NO_WINDOW`, Windows creates a
+/// private hidden console for the child so direct `CONOUT$` writes vanish on exit. When none of
+/// the invoking `agy` ancestors share our current console, we briefly reattach to the ancestor's
+/// console to emit the sequence.
+///
 /// The console is shared with every process attached to it, so a session that does not own
-/// it stays silent -- see [`crate::session::owns_terminal_title`].
+/// it stays silent -- see [`crate::session::title_target`].
 pub(crate) fn emit_title_to_terminal(seq: &str) {
-    use std::fs::OpenOptions;
     use std::io::{IsTerminal, Write};
 
-    if !crate::session::owns_terminal_title() {
+    let agy_pids = match crate::session::title_target() {
+        crate::session::TitleTarget::Suppressed => return,
+        crate::session::TitleTarget::Allowed { agy_pids } => agy_pids,
+    };
+
+    #[cfg(windows)]
+    if !agy_pids.is_empty() && !shares_console_with(&agy_pids) {
+        emit_via_ancestor_console(&agy_pids, seq);
         return;
     }
 
-    let console = if cfg!(windows) { "CONOUT$" } else { "/dev/tty" };
-    let written = OpenOptions::new()
-        .write(true)
-        .open(console)
-        .map(|mut out| out.write_all(seq.as_bytes()).and_then(|_| out.flush()).is_ok())
-        .unwrap_or(false);
+    #[cfg(not(windows))]
+    let _ = agy_pids;
 
-    if written {
+    let console = if cfg!(windows) { "CONOUT$" } else { "/dev/tty" };
+    if write_to_console_device(console, seq) {
         return;
     }
 
