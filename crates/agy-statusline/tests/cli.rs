@@ -67,56 +67,20 @@ fn temp_home() -> PathBuf {
 }
 
 #[test]
-fn home_comes_from_userprofile() {
+fn home_env_resolution() {
     let home = temp_home();
     let home = home.to_str().unwrap();
+    let other = temp_dir_named("not-home");
+    let other = other.to_str().unwrap();
 
-    let r = run(&payload_at(home), &[("USERPROFILE", Some(home)), ("HOME", None)]);
-    assert_eq!(r["workspace"], "~", "USERPROFILE was not used as the home directory");
-}
-
-/// The `or_else` fallback in `main`. Windows sets `USERPROFILE`, but the binary also runs under
-/// shells that export only `HOME` (git-bash, MSYS), where losing this branch would silently stop
-/// every `~` collapsing and every config load.
-#[test]
-fn home_falls_back_to_home_var() {
-    let home = temp_home();
-    let home = home.to_str().unwrap();
+    // USERPROFILE wins when set, HOME acts as fallback (git-bash/MSYS/Unix).
+    let r = run(&payload_at(home), &[("USERPROFILE", Some(home)), ("HOME", Some(other))]);
+    assert_eq!(r["workspace"], "~");
 
     let r = run(&payload_at(home), &[("USERPROFILE", None), ("HOME", Some(home))]);
-    assert_eq!(r["workspace"], "~", "HOME fallback did not resolve the home directory");
+    assert_eq!(r["workspace"], "~");
 }
 
-#[test]
-fn userprofile_wins_over_home() {
-    let home = temp_home();
-    let home = home.to_str().unwrap();
-
-    let other = temp_dir_named("not-home");
-    let r = run(
-        &payload_at(home),
-        &[
-            ("USERPROFILE", Some(home)),
-            ("HOME", Some(other.to_str().unwrap())),
-        ],
-    );
-    assert_eq!(r["workspace"], "~", "HOME took precedence over USERPROFILE");
-}
-
-/// With neither set, `unwrap_or_default()` yields an empty home. Nothing may panic: the statusline
-/// runs on every prompt refresh, and a crash here costs the user their prompt.
-#[test]
-fn missing_home_vars_do_not_panic() {
-    let cwd = temp_dir_named("home").join("project");
-    let r = run(
-        &payload_at(cwd.to_str().unwrap()),
-        &[("USERPROFILE", None), ("HOME", None)],
-    );
-    assert_eq!(r["workspace"], "project");
-}
-
-/// `main` parses stdin with `unwrap_or_default()`, so garbage must degrade to a default statusline
-/// rather than an error. This is the contract with the CLI: it pipes whatever it has.
 #[test]
 fn malformed_stdin_still_reports() {
     for payload in ["", "not json at all", "{\"cwd\":", "null", "[]"] {

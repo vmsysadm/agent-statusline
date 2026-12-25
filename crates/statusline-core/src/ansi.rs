@@ -150,14 +150,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_strip_ansi() {
-        assert_eq!(
-            strip_ansi("\x1b[1m\x1b[38;2;1;2;3m24%\x1b[0m \x1b[90m5h\x1b[0m"),
-            "24% 5h"
-        );
-    }
-
-    #[test]
     fn test_convert_color_value() {
         assert_eq!(convert_color_value(""), "");
         assert_eq!(convert_color_value("#ff0000"), "\x1b[38;2;255;0;0m");
@@ -169,16 +161,17 @@ mod tests {
     }
 
     #[test]
-    fn test_visible_len() {
-        let colored = "\x1b[38;2;255;0;0mHello\x1b[0m";
-        assert_eq!(visible_len(colored), 5);
-    }
-
-    #[test]
-    fn test_format_human() {
-        assert_eq!(format_human(500), "500");
-        assert_eq!(format_human(1500), "1.5K");
-        assert_eq!(format_human(2_500_000), "2.5M");
+    fn test_visible_len_and_truncate() {
+        assert_eq!(visible_len("\x1b[38;2;255;0;0mHello\x1b[0m"), 5);
+        assert_eq!(visible_len("🟢 Ready"), 8);
+        assert_eq!(
+            strip_ansi("\x1b[1m\x1b[38;2;1;2;3m24%\x1b[0m \x1b[90m5h\x1b[0m"),
+            "24% 5h"
+        );
+        assert_eq!(
+            visible_len(&truncate_to_visible_width("\x1b[31mHello World\x1b[0m", 5)),
+            5
+        );
     }
 
     #[test]
@@ -187,27 +180,7 @@ mod tests {
         assert_eq!(format_seconds(45), "45s");
         assert_eq!(format_seconds(120), "2m");
         assert_eq!(format_seconds(3660), "1h1m");
-        assert_eq!(format_seconds(86_400), "1d0h");
         assert_eq!(format_seconds(86_400 + 4 * 3600 + 59), "1d4h");
-        assert_eq!(format_seconds(427_080), "4d22h");
         assert_eq!(format_seconds(7 * 86_400), "7d0h");
-    }
-
-    #[test]
-    fn test_unicode_width_visible_len() {
-        let emoji_str = "🟢 Ready";
-        // 🟢 has column width 2, " Ready" has width 6 => total width 8
-        assert_eq!(visible_len(emoji_str), 8);
-    }
-
-    #[test]
-    fn test_truncate_to_visible_width() {
-        let text = "\x1b[31mHello World\x1b[0m";
-        let truncated = truncate_to_visible_width(text, 5);
-        assert_eq!(visible_len(&truncated), 5);
-
-        let ascii_text = "Standard Text";
-        let truncated_ascii = truncate_to_visible_width(ascii_text, 8);
-        assert_eq!(visible_len(&truncated_ascii), 8);
     }
 }

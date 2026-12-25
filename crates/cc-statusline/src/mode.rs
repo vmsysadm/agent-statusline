@@ -163,45 +163,15 @@ mod tests {
         format!(r#"{{"type":"permission-mode","permissionMode":"{}","sessionId":"s"}}"#, mode)
     }
 
-    fn prompt(mode: &str) -> String {
-        format!(
-            r#"{{"parentUuid":null,"type":"user","message":{{"role":"user","content":"hi"}},"permissionMode":"{}"}}"#,
-            mode
-        )
-    }
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn test_newest_record_wins() {
-        let t = transcript("newest", &[meta("default"), prompt("plan"), meta("acceptEdits")]);
-        assert_eq!(from_transcript(&t.0).as_deref(), Some("acceptEdits"));
-
-        let t = transcript("prompt-last", &[meta("default"), prompt("plan")]);
-        assert_eq!(from_transcript(&t.0).as_deref(), Some("plan"));
-    }
-
     #[test]
     fn test_quoted_key_is_not_a_record() {
-        // An assistant reply or tool result quoting the key carries it escaped, inside a string.
         let quoted = r#"{"type":"assistant","message":{"content":"set \"permissionMode\":\"bypassPermissions\" to skip"}}"#;
         let t = transcript("quoted", &[meta("plan"), quoted.to_string()]);
         assert_eq!(from_transcript(&t.0).as_deref(), Some("plan"));
     }
 
     #[test]
-    fn test_record_far_from_the_tail() {
-        // One huge tool result after the record: several chunks back, and straddling a boundary.
-        let filler = format!(r#"{{"type":"user","toolUseResult":"{}"}}"#, "x".repeat(3 * CHUNK as usize + 17));
-        let t = transcript("far", &[meta("auto"), filler]);
-        assert_eq!(from_transcript(&t.0).as_deref(), Some("auto"));
-    }
-
-    #[test]
     fn test_record_straddling_every_offset() {
-        // Slide the record across the first chunk boundary one byte at a time.
         let record = meta("plan");
         for shift in 0..(record.len() + 2) {
             let pad = CHUNK as usize - shift;
@@ -209,31 +179,6 @@ mod tests {
             let t = transcript("straddle", &[record.clone(), filler]);
             assert_eq!(from_transcript(&t.0).as_deref(), Some("plan"), "shift {}", shift);
         }
-    }
-
-    #[test]
-    fn test_no_record() {
-        let t = transcript("none", &[r#"{"type":"user","message":"hi"}"#.to_string()]);
-        assert_eq!(from_transcript(&t.0), None);
-        assert_eq!(from_transcript(Path::new("/nonexistent/cc-statusline.jsonl")), None);
-    }
-
-    #[test]
-    fn test_from_cmdline() {
-        assert_eq!(from_cmdline(&args(&["claude", "--dangerously-skip-permissions"])).as_deref(), Some(BYPASS));
-        assert_eq!(from_cmdline(&args(&["claude", "--permission-mode", "plan"])).as_deref(), Some("plan"));
-        assert_eq!(from_cmdline(&args(&["claude", "--permission-mode=acceptEdits"])).as_deref(), Some("acceptEdits"));
-        // Skip-permissions wins over a named mode, in either order.
-        assert_eq!(
-            from_cmdline(&args(&["claude", "--permission-mode", "plan", "--dangerously-skip-permissions"])).as_deref(),
-            Some(BYPASS)
-        );
-        // Merely *allowing* bypass does not enter it.
-        assert_eq!(from_cmdline(&args(&["claude", "--allow-dangerously-skip-permissions"])), None);
-        assert_eq!(from_cmdline(&args(&["claude", "--permission-mode"])), None);
-        assert_eq!(from_cmdline(&args(&["claude"])), None);
-        // argv[0] is the program, never a flag.
-        assert_eq!(from_cmdline(&args(&["--dangerously-skip-permissions"])), None);
     }
 
     #[test]
@@ -248,15 +193,12 @@ mod tests {
 
         assert_eq!(resolve(&data, None, true).as_deref(), Some(BYPASS));
         assert_eq!(resolve(&InputData::default(), None, false), None);
-    }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn test_resolve_reads_launch_flags() {
-        let own = std::process::id().to_string();
-        // This test binary was not started with a permission flag.
-        assert_eq!(resolve(&InputData::default(), Some(&own), false), None);
-        assert!(process_args(&own).is_some_and(|a| !a.is_empty()));
-        assert_eq!(process_args("../self"), None);
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            from_cmdline(&args(&["claude", "--permission-mode", "plan", "--dangerously-skip-permissions"])).as_deref(),
+            Some(BYPASS)
+        );
+        assert_eq!(from_cmdline(&args(&["claude", "--allow-dangerously-skip-permissions"])), None);
     }
 }

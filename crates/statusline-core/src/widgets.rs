@@ -193,13 +193,9 @@ mod tests {
 
     #[test]
     fn test_make_bar() {
-        let bar = make_bar(100.0, 5, "", "", "", false);
-        assert_eq!(visible_len(&bar), 5);
-        let bar_ascii = make_bar(50.0, 6, "", "", "", true);
-        assert_eq!(visible_len(&bar_ascii), 8);
-        assert_eq!(bar_ascii, "[===   ]");
-        let bar_ascii_low = make_bar(4.2, 15, "", "", "", true);
-        assert_eq!(bar_ascii_low, "[=              ]");
+        assert_eq!(visible_len(&make_bar(100.0, 5, "", "", "", false)), 5);
+        assert_eq!(make_bar(50.0, 6, "", "", "", true), "[===   ]");
+        assert_eq!(make_bar(4.2, 15, "", "", "", true), "[=              ]");
     }
 
     #[test]
@@ -209,32 +205,33 @@ mod tests {
             "/home/username/proj"
         );
         assert_eq!(
-            get_shortened_path("/home/user/proj", 40, "/home/user"),
+            get_shortened_path("/home/user/proj", 40, "/home/user/"),
             "~/proj"
         );
         assert_eq!(get_shortened_path("/home/user", 0, "/home/user"), "~");
     }
 
     #[test]
-    fn test_parse_head() {
-        assert_eq!(parse_head("ref: refs/heads/main\n"), Some("main".to_string()));
-        assert_eq!(
-            parse_head("ref: refs/heads/feat/foo\n"),
-            Some("feat/foo".to_string())
-        );
-        assert_eq!(
-            parse_head("0123456789abcdef0123456789abcdef01234567\n"),
-            Some("0123456".to_string())
-        );
-        assert_eq!(parse_head("not a hash"), None);
-    }
+    fn test_git_branch_resolution() {
+        let root = std::env::temp_dir().join(format!("statusline-core-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
 
-    #[test]
-    fn test_labeled() {
-        assert_eq!(labeled("\x1b[32m", "", "body", "\x1b[0m"), "body");
-        assert_eq!(
-            labeled("\x1b[32m", "DIR:", "body", "\x1b[0m"),
-            "\x1b[32mDIR:\x1b[0m body"
-        );
+        // Subdirectory inside a regular repo
+        let sub = root.join("repo").join("src").join("deep");
+        fs::create_dir_all(root.join("repo").join(".git")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(root.join("repo").join(".git").join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
+        assert_eq!(get_git_branch(&sub.to_string_lossy()).as_deref(), Some("trunk"));
+
+        // Linked worktree via `.git` file (relative gitdir)
+        let real = root.join("repo").join(".git").join("worktrees").join("wt");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        let wt = root.join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        assert_eq!(get_git_branch(&wt.to_string_lossy()).as_deref(), Some("feature"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

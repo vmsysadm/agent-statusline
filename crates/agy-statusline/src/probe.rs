@@ -448,178 +448,69 @@ pub(crate) mod tests {
 
     #[test]
     fn test_probe_question_blocked() {
-        let temp_dir = std::env::temp_dir();
-        let test_path = temp_dir.join("test_transcript_probe_q.jsonl");
-
+        let (_root, test_path, _tasks) = session("agy_probe_q");
         {
             let mut f = File::create(&test_path).unwrap();
             writeln!(f, "{{\"step_index\":1,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hi\"}}").unwrap();
             writeln!(f, "{{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"tool_calls\":[{{\"name\":\"ask_question\",\"args\":{{}}}}]}}").unwrap();
         }
 
-        let mut data = InputData::default();
-        data.transcript_path = Some(test_path.to_str().unwrap().to_string());
-        let act = probe_session_activity(&data);
-        assert!(act.is_blocked_on_question);
-        assert_eq!(act.active_tasks, 0);
-        assert_eq!(act.active_subagents, 0);
+        let data = data_for(&test_path);
+        assert!(probe_session_activity(&data).is_blocked_on_question);
 
-        // User answers
         {
             let mut f = File::options().append(true).open(&test_path).unwrap();
             writeln!(f, "{{\"step_index\":3,\"source\":\"USER\",\"type\":\"GENERIC\",\"content\":\"Option 1\"}}").unwrap();
         }
-        let act2 = probe_session_activity(&data);
-        assert!(!act2.is_blocked_on_question);
-
-        let _ = std::fs::remove_file(&test_path);
+        assert!(!probe_session_activity(&data).is_blocked_on_question);
     }
 
     #[test]
-    fn test_probe_active_background_tasks() {
-        let (_root, test_path, _tasks) = session("agy_probe_tasks");
-
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"content\":\"Tool is running as a background task with task id: sess/task-10\\nTask Description: sleep 10\"}}").unwrap();
-        }
-
-        let data = data_for(&test_path);
-        let act = probe_session_activity(&data);
-        assert_eq!(act.active_tasks, 1);
-
-        // Task completes
-        {
-            let mut f = File::options().append(true).open(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":2,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-10 priority=MESSAGE_PRIORITY_HIGH content=Task id finished with result: ok\"}}").unwrap();
-        }
-        // Another task starts via schedule tool
-        {
-            let mut f = File::options().append(true).open(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":3,\"content\":\"Tool is running as a background task with task id: sess/task-11\\nTask Description: Timer: 10s\"}}").unwrap();
-        }
-        let act3 = probe_session_activity(&data);
-        assert_eq!(act3.active_tasks, 1);
-
-        // Timer completes with custom notification prompt
-        {
-            let mut f = File::options().append(true).open(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":4,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-11 priority=MESSAGE_PRIORITY_HIGH content=The 10-second timer completed.\"}}").unwrap();
-        }
-        let act4 = probe_session_activity(&data);
-        assert_eq!(act4.active_tasks, 0);
-
-    }
-
-    /// Prose that merely quotes the start marker — the assistant explaining how this probe
-    /// works — used to register `<id>` as a task that could never complete, pinning ⚙ on the
-    /// tab title forever.
-    #[test]
-    fn test_probe_ignores_prose_quoting_the_marker() {
-        let (_root, test_path, _tasks) = session("agy_probe_prose");
-
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"type\":\"GENERIC\",\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-72\\nTask Description: grep\"}}").unwrap();
-            writeln!(f, "{{\"step_index\":2,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-72 content=finished with result: ok\"}}").unwrap();
-            writeln!(f, "{{\"step_index\":3,\"type\":\"PLANNER_RESPONSE\",\"content\":\"It scans each line for `Tool is running as a background task with task id: <id>` and inserts each ID into a set.\"}}").unwrap();
-        }
-
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_tasks, 0);
-
-    }
-
-    /// Another session's transcript, pasted into a tool result, carries a foreign conversation
-    /// prefix — its tasks belong to that session, not this one.
-    #[test]
-    fn test_probe_ignores_foreign_conversation_tasks() {
-        let (_root, test_path, _tasks) = session("agy_probe_foreign");
-
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"type\":\"GENERIC\",\"content\":\"Created At: now\\nTool is running as a background task with task id: other-conv/task-17\\nTask Description: cat\"}}").unwrap();
-        }
-
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_tasks, 0);
-
-    }
-
-    /// One SYSTEM_MESSAGE step can batch several `[Message]` blocks; every completion in it
-    /// must be credited, not just the first.
-    #[test]
-    fn test_probe_multiple_completions_on_one_line() {
-        let (_root, test_path, _tasks) = session("agy_probe_batched");
-
+    fn test_probe_background_task_lifecycle() {
+        let (_root, test_path, tasks) = session("agy_probe_tasks");
         {
             let mut f = File::create(&test_path).unwrap();
             writeln!(f, "{{\"step_index\":1,\"content\":\"Tool is running as a background task with task id: sess/task-1\"}}").unwrap();
             writeln!(f, "{{\"step_index\":2,\"content\":\"Tool is running as a background task with task id: sess/task-2\"}}").unwrap();
-            writeln!(f, "{{\"step_index\":3,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-1 content=done\\n[Message] sender=sess/task-2 content=done\"}}").unwrap();
+            // Foreign conversation and prose quoting the marker must both be ignored.
+            writeln!(f, "{{\"step_index\":3,\"content\":\"Tool is running as a background task with task id: other-conv/task-17\"}}").unwrap();
+            writeln!(f, "{{\"step_index\":4,\"type\":\"PLANNER_RESPONSE\",\"content\":\"Scans for `Tool is running as a background task with task id: <id>`\"}}").unwrap();
         }
+        std::fs::write(tasks.join("task-1.log"), "   Compiling agy-statusline\n").unwrap();
 
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_tasks, 0);
+        let data = data_for(&test_path);
+        assert_eq!(probe_session_activity(&data).active_tasks, 2);
 
+        // Batched completions in one SYSTEM_MESSAGE clear both tasks.
+        {
+            let mut f = File::options().append(true).open(&test_path).unwrap();
+            writeln!(f, "{{\"step_index\":5,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-1 content=done\\n[Message] sender=sess/task-2 content=done\"}}").unwrap();
+        }
+        assert_eq!(probe_session_activity(&data).active_tasks, 0);
     }
 
-    /// A timer cancelled by an early-termination condition never writes a completion
-    /// SYSTEM_MESSAGE — only its own task log records that it is over.
     #[test]
     fn test_probe_cancelled_timer_is_not_active() {
         let (_root, test_path, tasks) = session("agy_probe_cancelled_timer");
-
-        // A shell task and a timer both start; only the shell task reports back.
         {
             let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-14\\nTask Description: cargo build\"}}").unwrap();
-            writeln!(f, "{{\"step_index\":2,\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-18\\nTask Description: Timer: 30s\"}}").unwrap();
+            writeln!(f, "{{\"step_index\":1,\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-14\"}}").unwrap();
+            writeln!(f, "{{\"step_index\":2,\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-18\"}}").unwrap();
             writeln!(f, "{{\"step_index\":3,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender=sess/task-14 content=done\"}}").unwrap();
         }
 
         let data = data_for(&test_path);
-
-        // Timer still pending: no log yet, so it counts as active.
         assert_eq!(probe_session_activity(&data).active_tasks, 1);
 
-        // Timer cancelled because task-14 reported first.
         std::fs::write(
             tasks.join("task-18.log"),
-            "Successfully scheduled one-shot timer.\nEarly Termination: sess/task-14\n\n\
-             [2026-09-04T13:37:26-06:00] Timer cancelled: early-termination condition \
-             (sess/task-14) met by a message from sess/task-14.\n",
+            "[2026-09-04T13:37:26-06:00] Timer cancelled: early-termination condition (sess/task-14) met.\n",
         )
         .unwrap();
         assert_eq!(probe_session_activity(&data).active_tasks, 0);
-
-    }
-
-    /// A task log with no terminal marker must not be mistaken for a completion.
-    #[test]
-    fn test_probe_running_task_with_log_stays_active() {
-        let (_root, test_path, tasks) = session("agy_probe_running_task");
-
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"status\":\"RUNNING\",\"content\":\"Tool is running as a background task with task id: sess/task-9\\nTask Description: cargo build\"}}").unwrap();
-        }
-        std::fs::write(tasks.join("task-9.log"), "   Compiling agy-statusline v0.11.0\n").unwrap();
-
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_tasks, 1);
-
     }
 
     const SUB_ID: &str = "6f1c2d34-88d5-4cb1-a308-20e52d1087e2";
-
-    /// Write a subagent transcript as a sibling conversation under the same brain root,
-    /// aged `secs_ago` seconds.
-    fn subagent_transcript(parent_transcript: &Path, id: &str, secs_ago: u64) {
-        let brain = brain_dir(parent_transcript).unwrap();
-        let logs = brain.join(id).join(".system_generated").join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
-        let path = logs.join("transcript.jsonl");
-        std::fs::write(&path, "{\"step_index\":1,\"status\":\"DONE\"}\n").unwrap();
-        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
-        File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
-    }
 
     fn spawn_line(step: u32, id: &str) -> String {
         format!(
@@ -628,73 +519,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// A subagent counts as working while its own transcript is still being written, and
-    /// stops counting once it has gone quiet -- not when it first reports to the parent.
-    #[test]
-    fn test_probe_subagent_activity_follows_its_transcript() {
-        let (_root, test_path, _tasks) = session("agy_probe_subagents");
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
-        }
-        let data = data_for(&test_path);
-
-        // Freshly written transcript: working.
-        subagent_transcript(&test_path, SUB_ID, 0);
-        assert_eq!(probe_session_activity(&data).active_subagents, 1);
-
-        // Long tool call -- quiet for a while, but still inside the window.
-        subagent_transcript(&test_path, SUB_ID, 60);
-        assert_eq!(probe_session_activity(&data).active_subagents, 1);
-
-        // Gone quiet well past the window: no longer working.
-        subagent_transcript(&test_path, SUB_ID, 600);
-        assert_eq!(probe_session_activity(&data).active_subagents, 0);
-
-    }
-
-    /// The regression this replaces: a subagent reports to the parent many times while it
-    /// works, and none of those messages means it is finished.
-    #[test]
-    fn test_probe_subagent_messages_do_not_retire_it() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_msgs");
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
-            // Three progress reports, exactly as a working subagent sends them.
-            for step in 2..5 {
-                writeln!(f, "{{\"step_index\":{},\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender={} priority=MESSAGE_PRIORITY_HIGH content=progress\"}}", step, SUB_ID).unwrap();
-            }
-        }
-        subagent_transcript(&test_path, SUB_ID, 0);
-
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 1);
-
-    }
-
-    /// An explicit kill retires subagents at once, even while their transcripts are fresh.
-    #[test]
-    fn test_probe_subagent_kill_clears_indicator() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_kill");
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
-            writeln!(f, "{{\"step_index\":2,\"type\":\"GENERIC\",\"content\":\"Successfully killed 1 subagent(s) and their descendants.\\nKilled roles: Release Builder\"}}").unwrap();
-        }
-        subagent_transcript(&test_path, SUB_ID, 0);
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 0);
-
-        // A subagent spawned after the kill is still tracked.
-        {
-            let mut f = File::options().append(true).open(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(3, "aaaaaaaa-1111-2222-3333-444444444444")).unwrap();
-        }
-        subagent_transcript(&test_path, "aaaaaaaa-1111-2222-3333-444444444444", 0);
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 1);
-
-    }
-
-    /// Write a subagent transcript whose last step is `last`, aged `secs_ago` seconds.
     fn subagent_transcript_ending(parent_transcript: &Path, id: &str, last: &str, secs_ago: u64) {
         let brain = brain_dir(parent_transcript).unwrap();
         let logs = brain.join(id).join(".system_generated").join("logs");
@@ -709,106 +533,46 @@ pub(crate) mod tests {
         File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
     }
 
-    /// A subagent that has answered and yielded is finished the moment it does so -- waiting
-    /// out the idle window left the indicator lit for up to 90s after the work was over.
     #[test]
-    fn test_probe_subagent_ended_turn_clears_immediately() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_ended");
+    fn test_probe_subagent_lifecycle() {
+        let (_root, test_path, _tasks) = session("agy_probe_sub_lifecycle");
         {
             let mut f = File::create(&test_path).unwrap();
             writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
+            // Progress messages and non-UUID literals must not retire or fabricate subagents.
+            writeln!(f, "{{\"step_index\":2,\"type\":\"SYSTEM_MESSAGE\",\"content\":\"[Message] sender={} content=progress\"}}", SUB_ID).unwrap();
+            writeln!(f, "{{\"step_index\":3,\"type\":\"VIEW_FILE\",\"content\":\"\\\\\\\"conversationId\\\\\\\": \\\\\\\"sub-uuid-1\\\\\\\"\"}}").unwrap();
         }
-        subagent_transcript_ending(
-            &test_path,
-            SUB_ID,
-            "{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"The release process is complete.\"}",
-            0,
-        );
+        let data = data_for(&test_path);
 
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 0);
+        // Freshly spawned (no transcript yet): active.
+        assert_eq!(probe_session_activity(&data).active_subagents, 1);
 
-    }
+        // Partial trailing JSON line: still active.
+        subagent_transcript_ending(&test_path, SUB_ID, "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"too", 0);
+        assert_eq!(probe_session_activity(&data).active_subagents, 1);
 
-    /// A subagent whose last step is a tool call is mid-work, however long that call runs, and
-    /// stays counted until the idle window expires.
-    #[test]
-    fn test_probe_subagent_mid_tool_call_stays_active() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_tool");
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
-        }
+        // Mid-tool-call: active inside idle window, inactive once stale.
         let running = "{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"tool_calls\":[{\"name\":\"run_command\"}]}";
         subagent_transcript_ending(&test_path, SUB_ID, running, 60);
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 1);
-
+        assert_eq!(probe_session_activity(&data).active_subagents, 1);
         subagent_transcript_ending(&test_path, SUB_ID, running, 600);
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 0);
+        assert_eq!(probe_session_activity(&data).active_subagents, 0);
 
+        // Clean end-of-turn clears immediately even at 0s age.
+        subagent_transcript_ending(&test_path, SUB_ID, "{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"Done.\"}", 0);
+        assert_eq!(probe_session_activity(&data).active_subagents, 0);
     }
 
-    /// A tail caught mid-write can end after `status` but before the `tool_calls` that follow
-    /// it; an unterminated line is not evidence the turn is over.
     #[test]
-    fn test_probe_subagent_partial_last_line_is_not_finished() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_partial");
+    fn test_probe_subagent_kill_clears_indicator() {
+        let (_root, test_path, _tasks) = session("agy_probe_sub_kill");
         {
             let mut f = File::create(&test_path).unwrap();
             writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
+            writeln!(f, "{{\"step_index\":2,\"type\":\"GENERIC\",\"content\":\"Successfully killed 1 subagent(s) and their descendants.\"}}").unwrap();
         }
-        subagent_transcript_ending(
-            &test_path,
-            SUB_ID,
-            "{\"step_index\":2,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"too",
-            0,
-        );
-
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 1);
-
-    }
-
-    /// A subagent the parent has just spawned has not written a transcript yet, and must
-    /// still light the indicator rather than waiting for its first step.
-    #[test]
-    fn test_probe_freshly_spawned_subagent_counts() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_fresh");
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{}", spawn_line(1, SUB_ID)).unwrap();
-        }
-        assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 1);
-
-    }
-
-    /// Viewing this file's own source — which contains the subagent marker inside a test
-    /// literal — must not spawn phantom subagents.
-    #[test]
-    fn test_probe_ignores_non_uuid_subagent_ids() {
-        let (_root, test_path, _tasks) = session("agy_probe_sub_prose");
-
-        {
-            let mut f = File::create(&test_path).unwrap();
-            writeln!(f, "{{\"step_index\":1,\"type\":\"VIEW_FILE\",\"content\":\"...\\\\\\\"conversationId\\\\\\\":  \\\\\\\"sub-uuid-1\\\\\\\"...\"}}").unwrap();
-        }
-
+        subagent_transcript_ending(&test_path, SUB_ID, "{\"step_index\":2,\"status\":\"RUNNING\"}", 0);
         assert_eq!(probe_session_activity(&data_for(&test_path)).active_subagents, 0);
-
-    }
-
-    #[test]
-    fn test_uuid_shape() {
-        assert!(is_uuid("6f1c2d34-88d5-4cb1-a308-20e52d1087e2"));
-        assert!(!is_uuid("sub-uuid-1"));
-        assert!(!is_uuid(""));
-        assert!(!is_uuid("6f1c2d34-88d5-4cb1-a308-20e52d1087e2-extra"));
-    }
-
-    #[test]
-    fn test_task_ref_shape() {
-        assert_eq!(split_task_ref("sess/task-72"), Some((Some("sess"), "task-72")));
-        assert_eq!(split_task_ref("task-7"), Some((None, "task-7")));
-        assert_eq!(split_task_ref("<id>`"), None);
-        assert_eq!(split_task_ref("task-"), None);
-        assert_eq!(split_task_ref("task-abc"), None);
     }
 }

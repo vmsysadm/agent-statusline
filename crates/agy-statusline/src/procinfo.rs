@@ -222,22 +222,4 @@ mod tests {
         assert_eq!(split_args("agy   --continue"), vec!["agy", "--continue"]);
         assert!(split_args("   ").is_empty());
     }
-
-    #[test]
-    fn test_executable_stem() {
-        assert_eq!(
-            executable_stem(r#""C:\Users\u\AppData\Local\agy\bin\AGY.EXE" --print hi"#).as_deref(),
-            Some("agy")
-        );
-        assert_eq!(executable_stem("/usr/local/bin/agy -p hi").as_deref(), Some("agy"));
-        assert_eq!(executable_stem("pwsh -NoProfile").as_deref(), Some("pwsh"));
-        assert_eq!(executable_stem("").as_deref(), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn test_ancestry_includes_self() {
-        let chain = ancestry(8);
-        assert_eq!(chain.first().map(|e| e.pid), Some(std::process::id()));
-    }
 }

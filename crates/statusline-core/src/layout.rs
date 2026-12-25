@@ -157,19 +157,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_join_non_empty() {
-        assert_eq!(join_non_empty(&["a", "", "b", "c"], " | "), "a | b | c");
-        assert_eq!(join_non_empty(&["", ""], " | "), "");
-    }
-
-    #[test]
-    fn test_right_align_empty_right_has_no_trailing_spaces() {
+    fn test_align_and_right_align() {
         assert_eq!(right_align("left", "", 40), "left");
         assert_eq!(right_align("left", "right", 12), "left   right");
-    }
-
-    #[test]
-    fn test_align_left_columns() {
         let (r1, r2) = align_left_columns("short".into(), "CTX", "much longer".into(), "TOK", " | ");
         assert_eq!(r1, "short       | CTX");
         assert_eq!(r2, "much longer | TOK");

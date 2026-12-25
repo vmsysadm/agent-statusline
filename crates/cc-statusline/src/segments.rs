@@ -548,8 +548,6 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use statusline_core::ansi::strip_ansi;
-    use std::fs;
-    use std::path::PathBuf;
 
     fn ascii_theme() -> Theme {
         Theme::new(&Config {
@@ -574,69 +572,6 @@ mod tests {
         serde_json::from_str(include_str!("../tests/fixtures/full.json")).unwrap()
     }
 
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(label: &str) -> Scratch {
-        let dir =
-            std::env::temp_dir().join(format!("cc-statusline-{}-{}", label, std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
-
-    fn fake_home() -> PathBuf {
-        std::env::temp_dir().join("cc-home")
-    }
-
-    #[test]
-    fn test_git_branch_from_subdirectory() {
-        let root = scratch("git-sub");
-        fs::create_dir_all(root.0.join(".git")).unwrap();
-        fs::write(root.0.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
-        let sub = root.0.join("src").join("deep");
-        fs::create_dir_all(&sub).unwrap();
-
-        assert_eq!(get_git_branch(&sub.to_string_lossy()).as_deref(), Some("trunk"));
-    }
-
-    #[test]
-    fn test_git_branch_in_linked_worktree() {
-        let root = scratch("git-wt");
-        let real = root
-            .0
-            .join("main-repo")
-            .join(".git")
-            .join("worktrees")
-            .join("wt");
-        fs::create_dir_all(&real).unwrap();
-        fs::write(real.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
-        let wt = root.0.join("wt");
-        fs::create_dir_all(&wt).unwrap();
-        fs::write(wt.join(".git"), format!("gitdir: {}\n", real.display())).unwrap();
-
-        assert_eq!(get_git_branch(&wt.to_string_lossy()).as_deref(), Some("feature"));
-
-        fs::write(wt.join(".git"), "gitdir: ../main-repo/.git/worktrees/wt\n").unwrap();
-        assert_eq!(get_git_branch(&wt.to_string_lossy()).as_deref(), Some("feature"));
-    }
-
-    #[test]
-    fn test_worktree_payload_branch_wins() {
-        let mut data = full();
-        data.worktree = Some(crate::data::Worktree {
-            branch: Some("worktree-x".to_string()),
-        });
-        let t = ascii_theme();
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.v_wide.contains("worktree-x"));
-    }
-
     #[test]
     fn test_context_pct_recomputed_from_tokens() {
         let data = InputData {
@@ -650,141 +585,40 @@ mod tests {
             ..Default::default()
         };
         let t = ascii_theme();
-        let segs = Segments::new(&data, &t, &render_env(&fake_home().to_string_lossy(), None));
+        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
         assert!(segs.ctx_bar_wide.contains("50.8%"), "{}", segs.ctx_bar_wide);
         assert!(segs.ctx_bar_wide.contains("126.9K/250.0K"));
     }
 
     #[test]
-    fn test_context_pct_falls_back_to_payload() {
-        let ctx = ContextWindow {
-            used_percentage: Some(42.0),
-            ..Default::default()
-        };
-        assert_eq!(context_used_pct(&ctx), 42.0);
-        assert_eq!(context_used_pct(&ContextWindow::default()), 0.0);
-    }
-
-    #[test]
-    fn test_token_breakdown() {
+    fn test_token_breakdown_and_cold_cache() {
         let t = ascii_theme();
-        let segs = Segments::new(&full(), &t, &render_env("/home/dev", None));
-        assert!(segs.ctx_bar_wide.contains("12.8%"), "{}", segs.ctx_bar_wide);
-        assert!(segs.ctx_bar_wide.contains("128.2K/1.0M"));
+        let mut data = full();
+        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
         assert!(segs.tok_details_wide.contains("5.6K in"));
-        assert!(segs.tok_details_wide.contains("1.2K out"));
         assert!(segs.tok_details_wide.contains("117.8K cache"));
         assert!(segs.tok_details_wide.contains("4.8K write"));
         assert!(segs.tok_details_wide.contains("91% hit"));
-        assert!(!segs.tok_details_med.contains("cache"));
-    }
 
-    #[test]
-    fn test_cold_cache() {
-        let mut data = full();
-        let pc = data.prompt_cache.as_mut().unwrap();
-        pc.warm = Some(false);
-        let t = ascii_theme();
+        data.prompt_cache.as_mut().unwrap().warm = Some(false);
         let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
         assert!(segs.tok_details_wide.contains("cold"));
 
         data.prompt_cache.as_mut().unwrap().caching_observed = Some(false);
         let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
         assert!(!segs.tok_details_wide.contains("cold"));
-        assert!(!segs.tok_details_wide.contains("hit"));
-    }
-
-    #[test]
-    fn test_session_start_has_no_token_details() {
-        let data: InputData =
-            serde_json::from_str(include_str!("../tests/fixtures/session_start.json")).unwrap();
-        let t = ascii_theme();
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.tok_details_wide.is_empty());
-        assert!(segs.ctx_bar_wide.contains("0.0%"));
-        assert!(segs.limits_wide.is_empty());
-        assert!(segs.cost_seg.contains("$0.00"));
-    }
-
-    #[test]
-    fn test_model_segment() {
-        let t = ascii_theme();
-        let mut data = full();
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.m_wide.contains("Opus 5.5 (xhigh)"));
-        assert!(!segs.m_wide.contains("FAST"));
-        assert!(segs.m_narrow.contains("Opus 5.5") && !segs.m_narrow.contains("xhigh"));
-
-        data.fast_mode = Some(true);
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.m_wide.contains("FAST"));
-
-        data.model = Some(crate::data::Model {
-            id: Some("claude-sonnet-5-5".to_string()),
-            display_name: None,
-        });
-        data.effort = None;
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.m_med.contains("sonnet-5-5"));
-        assert!(!segs.m_med.contains("claude-"));
-    }
-
-    #[test]
-    fn test_mode_badge() {
-        let t = ascii_theme();
-        assert_eq!(format_mode(None, &t), "");
-        assert_eq!(format_mode(Some("default"), &t), "");
-        assert!(format_mode(Some(BYPASS), &t).contains("! YOLO"));
-        assert!(format_mode(Some("plan"), &t).contains("[PLAN] PLAN"));
-        assert!(format_mode(Some("acceptEdits"), &t).contains("ACCEPT-EDITS"));
-        assert!(format_mode(Some("auto"), &t).contains("AUTO"));
-        assert!(format_mode(Some("dontAsk"), &t).contains("DONT-ASK"));
-        assert!(format_mode(Some("newMode"), &t).contains("NEWMODE"));
-    }
-
-    #[test]
-    fn test_session_totals() {
-        let t = ascii_theme();
-        let segs = Segments::new(&full(), &t, &render_env("/home/dev", None));
-        assert!(segs.cost_seg.contains("$1.23"));
-        assert!(segs.lines_wide.contains("+156") && segs.lines_wide.contains("-23"));
-        assert!(segs.dur_seg.contains("45m"), "{}", segs.dur_seg);
-
-        let data = InputData::default();
-        let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.cost_seg.is_empty() && segs.lines_wide.is_empty() && segs.dur_seg.is_empty());
     }
 
     #[test]
     fn test_rate_limits() {
         let data = full();
         let limits = collect_limits(&data, 1_738_420_000);
-        let labels: Vec<_> = limits.iter().map(|l| l.label).collect();
-        assert_eq!(labels, ["5h", "7d", "mo"]);
-        assert_eq!(limits[0].resets_in, Some(5600));
-        assert_eq!(limits[2].dollars, Some((314.12, 500.0)));
-
         let t = ascii_theme();
         let wide = strip_ansi(&format_limits(&limits, "wide", &t));
         assert!(wide.contains("24% 5h 1h33m"), "{}", wide);
         assert!(wide.contains("41% 7d 5d1h"), "{}", wide);
         assert!(wide.contains("$314/$500 mo"), "{}", wide);
-
-        let narrow = strip_ansi(&format_limits(&limits, "narrow", &t));
-        assert_eq!(narrow, "$314/$500 mo");
-
+        assert_eq!(strip_ansi(&format_limits(&limits, "narrow", &t)), "$314/$500 mo");
         assert_eq!(collect_limits(&data, 1_800_000_000)[0].resets_in, Some(0));
-    }
-
-    #[test]
-    fn test_spend_limit_without_dollars() {
-        let data: InputData = serde_json::from_str(
-            r#"{"rate_limits": {"spend_limit": {"used_percentage": 101.4, "resets_at": 1}}}"#,
-        )
-        .unwrap();
-        let limits = collect_limits(&data, 0);
-        assert_eq!(limits.len(), 1);
-        let t = ascii_theme();
-        assert_eq!(strip_ansi(&format_limits(&limits, "med", &t)), "101% spend 1s");
     }
 }

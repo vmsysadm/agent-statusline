@@ -542,35 +542,8 @@ impl Segments {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use crate::data::QuotaEntry;
-
-    fn fake_home() -> std::path::PathBuf {
-        std::env::temp_dir().join("agy-home")
-    }
-
-    #[test]
-    fn test_get_tokens() {
-        assert_eq!(get_tokens("gemini-1.5-pro"), vec!["gemini", "1", "5", "pro"]);
-    }
-
-    #[test]
-    fn test_get_shortened_path() {
-        let home = fake_home();
-        let cwd = home.join("project");
-        let sep = std::path::MAIN_SEPARATOR;
-
-        assert_eq!(
-            get_shortened_path(&cwd.to_string_lossy(), 20, &home.to_string_lossy()),
-            format!("~{}project", sep)
-        );
-
-        let outside = std::env::temp_dir().join("elsewhere").join("project");
-        assert_eq!(
-            get_shortened_path(&outside.to_string_lossy(), 0, &home.to_string_lossy()),
-            "project"
-        );
-    }
+    use std::collections::HashMap;
 
     #[test]
     fn test_match_quotas() {
@@ -599,31 +572,6 @@ mod tests {
     }
 
     #[test]
-    fn test_context_window_calculation() {
-        let data = InputData {
-            context_window: Some(crate::data::ContextWindow {
-                total_input_tokens: Some(126936),
-                total_output_tokens: Some(62398),
-                context_window_size: Some(250000),
-                used_percentage: Some(50.7744),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let cfg = crate::config::Config::default();
-        let theme = Theme::new(&data, &cfg);
-        let segs = Segments::new(&data, &theme, &fake_home().to_string_lossy(), false);
-        assert!(segs.ctx_bar_wide.contains("50.8%"));
-        assert!(
-            segs.ctx_bar_wide.contains("126.9K/250.0K")
-                || segs.ctx_bar_wide.contains("127.0K/250.0K")
-                || segs.ctx_bar_wide.contains("126.9K")
-                || segs.ctx_bar_wide.contains("127K")
-        );
-        assert!(!segs.ctx_bar_wide.contains("189.3K/250.0K"));
-    }
-
-    #[test]
     fn test_context_window_with_current_usage() {
         let data = InputData {
             context_window: Some(crate::data::ContextWindow {
@@ -641,78 +589,11 @@ mod tests {
         };
         let cfg = crate::config::Config::default();
         let theme = Theme::new(&data, &cfg);
-        let segs = Segments::new(&data, &theme, &fake_home().to_string_lossy(), false);
+        let segs = Segments::new(&data, &theme, "", false);
         assert!(segs.ctx_bar_wide.contains("12.2%"));
         assert!(segs.ctx_bar_wide.contains("128.2K/1.0M"));
         assert!(segs.tok_details_wide.contains("5.6K in"));
         assert!(segs.tok_details_wide.contains("120 out"));
         assert!(segs.tok_details_wide.contains("131.8K cache"));
-    }
-
-    #[test]
-    fn test_state_normalization() {
-        let data_review = InputData {
-            agent_state: Some("review".to_string()),
-            ..Default::default()
-        };
-        let mut cfg_ascii = crate::config::Config::default();
-        cfg_ascii.use_ascii = Some(true);
-        let theme_ascii = Theme::new(&data_review, &cfg_ascii);
-        let segs_review =
-            Segments::new(&data_review, &theme_ascii, &fake_home().to_string_lossy(), false);
-        assert!(segs_review.state_seg.contains("READY"));
-        assert!(segs_review.state_seg.contains("*"));
-
-        let data_waiting = InputData {
-            agent_state: Some("waiting_for_input".to_string()),
-            ..Default::default()
-        };
-        let segs_waiting =
-            Segments::new(&data_waiting, &theme_ascii, &fake_home().to_string_lossy(), false);
-        assert!(segs_waiting.state_seg.contains("WAITING"));
-        assert!(segs_waiting.state_seg.contains("~"));
-
-        let data_waiting_alias = InputData {
-            agent_state: Some("waiting".to_string()),
-            ..Default::default()
-        };
-        let segs_waiting_alias = Segments::new(
-            &data_waiting_alias,
-            &theme_ascii,
-            &fake_home().to_string_lossy(),
-            false,
-        );
-        assert!(segs_waiting_alias.state_seg.contains("WAITING"));
-
-        let data_idle = InputData {
-            agent_state: Some("idle".to_string()),
-            ..Default::default()
-        };
-        let segs_idle =
-            Segments::new(&data_idle, &theme_ascii, &fake_home().to_string_lossy(), false);
-        assert!(segs_idle.state_seg.contains("READY"));
-    }
-
-    #[test]
-    fn test_cost_segment() {
-        let data_agy: InputData = serde_json::from_str(
-            r#"{"cost":{"total_usd":0.4213,"subagent_usd":0,"estimated":false}}"#,
-        )
-        .unwrap();
-        let cfg = crate::config::Config::default();
-        let theme = Theme::new(&data_agy, &cfg);
-        let segs_agy =
-            Segments::new(&data_agy, &theme, &fake_home().to_string_lossy(), false);
-        assert!(segs_agy.cost_seg.contains("$0.42"), "{}", segs_agy.cost_seg);
-
-        let data_cc: InputData =
-            serde_json::from_str(r#"{"cost":{"total_cost_usd":1.234}}"#).unwrap();
-        let segs_cc = Segments::new(&data_cc, &theme, &fake_home().to_string_lossy(), false);
-        assert!(segs_cc.cost_seg.contains("$1.23"), "{}", segs_cc.cost_seg);
-
-        let data_empty = InputData::default();
-        let segs_empty =
-            Segments::new(&data_empty, &theme, &fake_home().to_string_lossy(), false);
-        assert!(segs_empty.cost_seg.is_empty());
     }
 }

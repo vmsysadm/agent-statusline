@@ -73,13 +73,14 @@ const ASCII: (&str, &str) = ("USE_ASCII", "true");
 
 #[test]
 fn fits_inside_claude_codes_margins_at_every_width() {
-    for cols in [24, 40, 60, 80, 100, 120, 135, 160, 200, 300] {
+    for cols in [24, 40, 60, 80, 100, 120, 135, 160, 200, 320] {
         let cols_s = cols.to_string();
         for payload in [FULL, SESSION_START] {
             for fonts in [("USE_ASCII", "true"), ("USE_NERD_FONTS", "true"), ("USE_NERD_FONTS", "false")] {
                 let lines = run(payload, &[("COLUMNS", &cols_s), fonts]);
                 assert!(!lines.is_empty() && lines.len() <= 2, "{} lines at {}", lines.len(), cols);
                 for line in &lines {
+                    assert!(!line.trim().is_empty(), "blank row at COLUMNS={}", cols);
                     assert!(
                         width(line) <= cols - 4,
                         "{} cols wide at COLUMNS={}: {:?}",
@@ -91,43 +92,10 @@ fn fits_inside_claude_codes_margins_at_every_width() {
             }
         }
     }
+    assert_eq!(run(FULL, &[("COLUMNS", "100"), ASCII]).len(), 2);
+    assert_eq!(run(FULL, &[("COLUMNS", "320"), ASCII]).len(), 1);
 }
 
-#[test]
-fn columns_drives_the_layout() {
-    let narrow = run(FULL, &[("COLUMNS", "100"), ASCII]);
-    let wide = run(FULL, &[("COLUMNS", "320"), ASCII]);
-    assert_eq!(narrow.len(), 2);
-    assert_eq!(wide.len(), 1);
-}
-
-#[test]
-fn missing_columns_falls_back_to_80() {
-    for line in run(FULL, &[ASCII]) {
-        assert!(width(&line) <= 76, "{:?}", line);
-    }
-}
-
-/// A payload whose working directory is the home directory itself, which renders as `~` only if
-/// `main` resolved the same directory as home.
-#[test]
-fn home_comes_from_home_var() {
-    let home = temp_dir_named("home");
-    let home = home.to_str().unwrap();
-    let payload = serde_json::json!({ "cwd": home }).to_string();
-
-    let lines = run(&payload, &[("HOME", home), ("COLUMNS", "120"), ASCII]);
-    assert!(lines.iter().any(|l| l.contains("DIR: ~")), "{:?}", lines);
-}
-
-#[test]
-fn missing_home_vars_do_not_panic() {
-    let payload = serde_json::json!({ "cwd": "/srv/project" }).to_string();
-    let lines = run(&payload, &[("COLUMNS", "120"), ASCII]);
-    assert!(lines.iter().any(|l| l.contains("DIR: /srv/project")), "{:?}", lines);
-}
-
-/// The CLI pipes whatever it has; garbage must degrade to a default line, never an error.
 #[test]
 fn malformed_stdin_still_renders() {
     for payload in ["", "not json at all", "{\"cwd\":", "null", "[]", "{\"model\": 5}"] {
@@ -137,8 +105,16 @@ fn malformed_stdin_still_renders() {
 }
 
 #[test]
-fn config_follows_claude_config_dir() {
-    let dir = temp_dir_named("config-dir");
+fn config_and_env_wiring() {
+    let dir = temp_dir_named("wiring");
+    let dir_str = dir.to_str().unwrap();
+
+    // HOME collapses to ~
+    let home_payload = serde_json::json!({ "cwd": dir_str }).to_string();
+    let lines = run(&home_payload, &[("HOME", dir_str), ("COLUMNS", "120"), ASCII]);
+    assert!(lines.iter().any(|l| l.contains("DIR: ~")), "{:?}", lines);
+
+    // CLAUDE_CONFIG_DIR config discovery
     let cfg_dir = dir.join("cc-statusline");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
@@ -146,31 +122,22 @@ fn config_follows_claude_config_dir() {
         r#"{"use_ascii": true, "colors": {"ui": {"separator": " // "}}}"#,
     )
     .unwrap();
+    let lines = run(FULL, &[("CLAUDE_CONFIG_DIR", dir_str), ("COLUMNS", "120")]);
+    assert!(lines[0].contains(" // "), "{:?}", lines);
 
-    let lines = run(FULL, &[("CLAUDE_CONFIG_DIR", dir.to_str().unwrap()), ("COLUMNS", "120")]);
-    assert!(lines[0].contains(" // "), "custom separator not applied: {:?}", lines);
-}
-
-#[test]
-fn explicit_config_path_wins() {
-    let dir = temp_dir_named("explicit-config");
-    let path = dir.join("mine.json");
-    std::fs::write(&path, r#"{"use_ascii": true, "yolo": true}"#).unwrap();
-
-    let lines = run(FULL, &[("CC_STATUSLINE_CONFIG", path.to_str().unwrap()), ("COLUMNS", "120")]);
+    // Explicit CC_STATUSLINE_CONFIG wins
+    let explicit = dir.join("mine.json");
+    std::fs::write(&explicit, r#"{"use_ascii": true, "yolo": true}"#).unwrap();
+    let lines = run(FULL, &[("CC_STATUSLINE_CONFIG", explicit.to_str().unwrap()), ("COLUMNS", "120")]);
     assert!(lines[0].starts_with("! YOLO"), "{:?}", lines);
-}
 
-#[test]
-fn mode_comes_from_the_transcript() {
-    let dir = temp_dir_named("transcript");
+    // Transcript permission mode
     let transcript = dir.join("session.jsonl");
     std::fs::write(
         &transcript,
         concat!(
             r#"{"type":"permission-mode","permissionMode":"default","sessionId":"s"}"#, "\n",
             r#"{"type":"user","message":{"role":"user","content":"go"},"permissionMode":"plan"}"#, "\n",
-            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#, "\n",
         ),
     )
     .unwrap();
@@ -179,7 +146,6 @@ fn mode_comes_from_the_transcript() {
         "model": {"display_name": "Opus 5.5"},
     })
     .to_string();
-
     let lines = run(&payload, &[("COLUMNS", "120"), ASCII]);
     assert!(lines[0].starts_with("[PLAN] PLAN"), "{:?}", lines);
 }

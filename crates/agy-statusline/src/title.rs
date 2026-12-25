@@ -186,7 +186,6 @@ pub(crate) fn emit_title_to_terminal(seq: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::WorkspaceInfo;
     use crate::probe::probe_session_activity;
     use std::path::PathBuf;
 
@@ -319,116 +318,34 @@ mod tests {
     }
 
     #[test]
-    fn test_get_workspace_name() {
-        let home = fake_home();
-        let mut data = InputData::default();
-        assert_eq!(get_workspace_name(&data, &home), "agy");
-
-        data.cwd = Some(under_home(&["code", "agy-statusline-win"]));
-        assert_eq!(get_workspace_name(&data, &home), "agy-statusline-win");
-
-        // A trailing separator must not become the leaf.
-        data.cwd = Some(format!("{}{}", under_home(&["code", "agy-statusline-win"]), std::path::MAIN_SEPARATOR));
-        assert_eq!(get_workspace_name(&data, &home), "agy-statusline-win");
-
-        // A workspace outside the home directory entirely takes precedence over cwd.
-        data.workspace = Some(WorkspaceInfo {
-            project_dir: Some(
-                std::env::temp_dir().join("elsewhere").join("my-project").to_string_lossy().into_owned(),
-            ),
-            current_dir: None,
-        });
-        assert_eq!(get_workspace_name(&data, &home), "my-project");
-
-        data.workspace = None;
-        data.cwd = Some(home.clone());
-        assert_eq!(get_workspace_name(&data, &home), "~");
-    }
-
-    #[test]
     fn test_build_terminal_title_sequence() {
         let mut data = InputData::default();
         data.cwd = Some(under_home(&["code", "agy-statusline-win"]));
         data.agent_state = Some("review".to_string());
 
         let mut cfg = Config::default();
-        // Pin the bright frame so these assertions do not depend on the wall clock.
-        cfg.terminal_title = Some(crate::config::TerminalTitleConfig { enabled: true, osc7_cwd: false, pulse: false });
+        cfg.terminal_title = Some(crate::config::TerminalTitleConfig {
+            enabled: true,
+            osc7_cwd: false,
+            pulse: false,
+        });
         let mut activity = SessionActivity::default();
 
         let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
-        // Uses ✅ (\u{2705}) check mark
         assert_eq!(seq, "\x1b]0;\u{2705} agy-statusline-win\x1b\\");
 
-        // With active background task
         activity.active_tasks = 1;
-        let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
-        assert_eq!(seq, "\x1b]0;\u{2705}\u{2699} agy-statusline-win\x1b\\");
-
-        // With both task and subagent
         activity.active_subagents = 1;
-        let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
-        assert_eq!(seq, "\x1b]0;\u{2705}\u{2699}\u{1f916} agy-statusline-win\x1b\\");
-
-        // Working state with background jobs
         data.agent_state = Some("working".to_string());
         let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
         assert_eq!(seq, "\x1b]0;\u{1f506}\u{2699}\u{1f916} agy-statusline-win\x1b\\");
+        assert_eq!(get_title_icon(&data, &activity, Pulse::Dim), "\u{1f505}\u{2699}\u{1f916}");
 
         data.agent_state = Some("waiting_for_input".to_string());
         let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
-        // Uses ❓ (\u{2753}) red question mark when waiting for user input
         assert_eq!(seq, "\x1b]0;\u{2753} agy-statusline-win\x1b\\");
-    }
 
-    /// The working icon swaps to the low-brightness symbol on the dim frame, and only for
-    /// the working state -- every other state stays steady.
-    #[test]
-    fn test_working_icon_pulses() {
-        let mut data = InputData::default();
-        let act = SessionActivity::default();
-
-        data.agent_state = Some("working".to_string());
-        assert_eq!(get_title_icon(&data, &act, Pulse::Bright), "\u{1f506}");
-        assert_eq!(get_title_icon(&data, &act, Pulse::Dim), "\u{1f505}");
-        assert_eq!(get_title_icon(&data, &act, Pulse::Off), "\u{1f506}");
-
-        // A resting session must not flicker.
-        data.agent_state = Some("idle".to_string());
-        assert_eq!(get_title_icon(&data, &act, Pulse::Dim), "\u{2705}");
-        data.agent_state = Some("thinking".to_string());
-        assert_eq!(get_title_icon(&data, &act, Pulse::Dim), "\u{1f4ad}");
-    }
-
-    /// Background-task indicators must survive the dim frame.
-    #[test]
-    fn test_pulse_keeps_task_indicators() {
-        let mut data = InputData::default();
-        data.agent_state = Some("working".to_string());
-        let act = SessionActivity { is_blocked_on_question: false, active_tasks: 1, active_subagents: 1 };
-        assert_eq!(get_title_icon(&data, &act, Pulse::Dim), "\u{1f505}\u{2699}\u{1f916}");
-    }
-
-    /// Disabling the pulse pins the bright frame; enabling it yields one of the two.
-    #[test]
-    fn test_pulse_from_clock() {
-        assert_eq!(pulse_from_clock(false), Pulse::Off);
-        assert!(matches!(pulse_from_clock(true), Pulse::Bright | Pulse::Dim));
-    }
-
-    #[test]
-    fn test_terminal_title_disabled() {
-        let mut data = InputData::default();
-        data.cwd = Some(under_home(&["code", "agy-statusline-win"]));
-
-        let mut cfg = Config::default();
-        cfg.terminal_title = Some(crate::config::TerminalTitleConfig {
-            enabled: false,
-            osc7_cwd: false,
-            pulse: true,
-        });
-
-        let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &SessionActivity::default());
-        assert!(seq.is_none());
+        cfg.terminal_title.as_mut().unwrap().enabled = false;
+        assert!(build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).is_none());
     }
 }

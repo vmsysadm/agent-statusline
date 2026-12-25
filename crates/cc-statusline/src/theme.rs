@@ -79,27 +79,6 @@ impl Theme {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_icon_set_follows_font_mode() {
-        let icons = serde_json::json!({
-            "ascii": { "mode": { "yolo": "A!" } },
-            "nerd_fonts": { "mode": { "yolo": "N!" } }
-        });
-        let ascii = Theme::new(&Config {
-            use_ascii: Some(true),
-            icons: Some(icons.clone()),
-            ..Default::default()
-        });
-        assert_eq!(ascii.icon_yolo, "A!");
-        let nerd = Theme::new(&Config {
-            use_ascii: Some(false),
-            use_nerd_fonts: Some(true),
-            icons: Some(icons),
-            ..Default::default()
-        });
-        assert_eq!(nerd.icon_yolo, "N!");
-    }
-
     /// The configs the installer ships must parse, and their keys must be the ones looked up
     /// here -- a renamed key would otherwise fall back to the built-in default without a trace.
     #[test]

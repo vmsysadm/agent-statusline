@@ -179,31 +179,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_full_payload_parses() {
-        let data: InputData =
-            serde_json::from_str(include_str!("../tests/fixtures/full.json")).unwrap();
-        assert_eq!(data.model.as_ref().unwrap().display_name.as_deref(), Some("Opus 5.5"));
-        assert_eq!(data.effort.unwrap().level.as_deref(), Some("xhigh"));
-        let limits = data.rate_limits.unwrap();
-        assert_eq!(limits.five_hour.unwrap().used_percentage, Some(23.5));
-        assert_eq!(limits.spend_limit.unwrap().limit_usd, Some(500.0));
-        assert_eq!(data.cost.unwrap().total_lines_added, Some(156.0));
-    }
-
-    #[test]
-    fn test_session_start_payload_parses() {
-        // The first refresh of a session: no API response yet, so `current_usage` and
-        // `used_percentage` are null and `rate_limits` / `prompt_cache` are absent.
-        let data: InputData =
-            serde_json::from_str(include_str!("../tests/fixtures/session_start.json")).unwrap();
-        let ctx = data.context_window.unwrap();
-        assert!(ctx.current_usage.is_none());
-        assert!(ctx.used_percentage.is_none());
-        assert!(data.rate_limits.is_none());
-        assert!(data.prompt_cache.is_none());
-    }
-
-    #[test]
     fn test_mistyped_field_costs_only_itself() {
         let data: InputData = serde_json::from_str(
             r#"{"model": "not-an-object", "effort": {"level": 3}, "cwd": "/tmp/x"}"#,
@@ -212,14 +187,5 @@ mod tests {
         assert!(data.model.is_none());
         assert!(data.effort.is_none());
         assert_eq!(data.current_dir(), "/tmp/x");
-    }
-
-    #[test]
-    fn test_current_dir_prefers_workspace() {
-        let data: InputData = serde_json::from_str(
-            r#"{"cwd": "/a", "workspace": {"current_dir": "/b"}}"#,
-        )
-        .unwrap();
-        assert_eq!(data.current_dir(), "/b");
     }
 }

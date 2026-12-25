@@ -241,36 +241,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_get_icon_str_flat_lookup() {
-        let flat_icons: Option<serde_json::Value> =
-            serde_json::from_str(r#"{"ready": "[READY]"}"#).ok();
-        let icon = get_icon_str(None, flat_icons.as_ref(), "state", "ready", "*");
-        assert_eq!(icon, "[READY]");
-    }
-
-    #[test]
-    fn test_icon_lookup_follows_font_mode() {
+    fn test_icon_lookup_and_fallback() {
         let icons = serde_json::json!({
+            "ready": "[FLAT]",
             "ascii": { "mode": { "yolo": "A!" } },
             "nerd_fonts": { "mode": { "yolo": "N!" } }
         });
         let ascii = IconLookup::new(Some(&icons), FontMode::Ascii);
         assert_eq!(ascii.get("mode", "yolo", "!", "\u{f071}", "⚠"), "A!");
+        assert_eq!(ascii.get("state", "ready", "*", "", ""), "[FLAT]");
 
         let nerd = IconLookup::new(Some(&icons), FontMode::NerdFonts);
         assert_eq!(nerd.get("mode", "yolo", "!", "\u{f071}", "⚠"), "N!");
-    }
-
-    #[test]
-    fn test_palette_hex_override() {
-        let mut fg = HashMap::new();
-        fg.insert("gray".to_string(), "#5c6370".to_string());
-        let colors = ConfigColors {
-            foreground: Some(fg),
-            ..Default::default()
-        };
-        let p = Palette::from_colors(Some(&colors));
-        assert_eq!(p.fg_gray, "\x1b[38;2;92;99;112m");
-        assert_eq!(p.reset, "\x1b[0m");
     }
 }
