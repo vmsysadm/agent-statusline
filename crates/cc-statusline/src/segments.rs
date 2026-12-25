@@ -140,7 +140,7 @@ pub(crate) fn format_single_limit(l: &Limit, mode: &str, t: &Theme) -> String {
         &t.fg_cyan
     };
     format!(
-        "{}{}",
+        "{} {}",
         make_bar(l.used, 5, fill, fg_gray, reset, t.use_ascii),
         body
     )
@@ -159,11 +159,12 @@ pub(crate) fn format_limits(limits: &[Limit], mode: &str, t: &Theme) -> String {
             .map(|l| format_single_limit(l, mode, t))
             .unwrap_or_default();
     }
+    let sep = if mode == "wide" { "  " } else { " " };
     limits
         .iter()
         .map(|l| format_single_limit(l, mode, t))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(sep)
 }
 
 /// Context-window usage, as a percentage.
@@ -362,15 +363,15 @@ impl Segments {
         };
 
         let ctx_bar_wide = format!(
-            "{}{}{} {}{}{:.1}%{}{}",
+            "{}{}{} {} {}{:.1}%{}{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_wide, t.num_color, used_pct, t.reset, ctx_fraction
         );
         let ctx_bar_med = format!(
-            "{}{}{} {}{}{:.1}%{}{}",
+            "{}{}{} {} {}{:.1}%{}{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_med, t.num_color, used_pct, t.reset, ctx_fraction
         );
         let ctx_bar_narrow = format!(
-            "{}{}{} {}{}{}%{}",
+            "{}{}{} {} {}{}%{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_narrow, t.num_color, pct_int, t.reset
         );
 
@@ -586,8 +587,8 @@ mod tests {
         };
         let t = ascii_theme();
         let segs = Segments::new(&data, &t, &render_env("/home/dev", None));
-        assert!(segs.ctx_bar_wide.contains("50.8%"), "{}", segs.ctx_bar_wide);
-        assert!(segs.ctx_bar_wide.contains("126.9K/250.0K"));
+        let ctx_plain = strip_ansi(&segs.ctx_bar_wide);
+        assert!(ctx_plain.contains("] 50.8% (126.9K/250.0K)"), "{}", ctx_plain);
     }
 
     #[test]
@@ -615,9 +616,9 @@ mod tests {
         let limits = collect_limits(&data, 1_738_420_000);
         let t = ascii_theme();
         let wide = strip_ansi(&format_limits(&limits, "wide", &t));
-        assert!(wide.contains("24% 5h 1h33m"), "{}", wide);
-        assert!(wide.contains("41% 7d 5d1h"), "{}", wide);
-        assert!(wide.contains("$314/$500 mo"), "{}", wide);
+        assert!(wide.contains("] 24% 5h 1h33m  ["), "{}", wide);
+        assert!(wide.contains("] 41% 7d 5d1h  ["), "{}", wide);
+        assert!(wide.contains("] $314/$500 mo"), "{}", wide);
         assert_eq!(strip_ansi(&format_limits(&limits, "narrow", &t)), "$314/$500 mo");
         assert_eq!(collect_limits(&data, 1_800_000_000)[0].resets_in, Some(0));
     }

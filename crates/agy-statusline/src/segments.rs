@@ -84,7 +84,7 @@ pub(crate) fn format_single_quota(entry: &MatchedQuota, mode: &str, t: &Theme) -
 
     let bar = make_bar(pct as f64, 5, q_color, fg_gray, reset, t.use_ascii);
     format!(
-        "{}{}{}%{} {}{}{} {}{}{}",
+        "{} {}{}%{} {}{}{} {}{}{}",
         bar, num_color, pct, reset, fg_gray, clean_name, reset, fg_gray, q_reset, reset
     )
 }
@@ -99,11 +99,12 @@ pub(crate) fn format_quota(matched_quotas: &[MatchedQuota], mode: &str, t: &Them
         return format_single_quota(&matched_quotas[0], mode, t);
     }
 
+    let sep = if mode == "wide" { "  " } else { " " };
     matched_quotas
         .iter()
         .map(|e| format_single_quota(e, mode, t))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(sep)
 }
 
 /// Match quota entries to the current model.
@@ -309,7 +310,7 @@ impl Segments {
         let m_narrow = model_seg(&model_med_str.chars().take(12).collect::<String>());
 
         // Directory
-        let cwd = data.cwd.as_deref().unwrap_or("");
+        let cwd = data.current_dir();
         let dir_seg = |max_len: usize| -> String {
             let val = get_shortened_path(cwd, max_len, home_path);
             if val.is_empty() {
@@ -382,15 +383,15 @@ impl Segments {
         };
 
         let ctx_bar_wide = format!(
-            "{}{}{} {}{}{:.1}%{}{}",
+            "{}{}{} {} {}{:.1}%{}{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_wide, t.num_color, used_pct, t.reset, ctx_fraction
         );
         let ctx_bar_med = format!(
-            "{}{}{} {}{}{:.1}%{}{}",
+            "{}{}{} {} {}{:.1}%{}{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_med, t.num_color, used_pct, t.reset, ctx_fraction
         );
         let ctx_bar_narrow = format!(
-            "{}{}{} {}{}{}%{}",
+            "{}{}{} {} {}{}%{}",
             t.fg_yellow, t.icon_ctx, t.reset, bar_narrow, t.num_color, pct_int, t.reset
         );
 
@@ -569,6 +570,15 @@ mod tests {
         let matched = match_quotas(&data, "gemini-1.5-pro");
         assert!(!matched.is_empty());
         assert_eq!(matched[0].key, "gemini-5h");
+
+        let cfg = crate::config::Config {
+            use_ascii: Some(true),
+            ..Default::default()
+        };
+        let theme = Theme::new(&data, &cfg);
+        let wide = statusline_core::ansi::strip_ansi(&format_quota(&matched, "wide", &theme));
+        assert!(wide.contains("] 90% 5h 4h40m  ["), "{}", wide);
+        assert!(wide.contains("] 74% wk 4d4h"), "{}", wide);
     }
 
     #[test]
@@ -598,8 +608,8 @@ mod tests {
         let segs = Segments::new(&data, &theme, "", false);
         assert!(segs.m_wide.contains("Gemini Neon (high)"));
         assert!(!segs.m_wide.contains("MODEL_INTERNAL_ID"));
-        assert!(segs.ctx_bar_wide.contains("12.2%"));
-        assert!(segs.ctx_bar_wide.contains("128.2K/1.0M"));
+        let ctx_plain = statusline_core::ansi::strip_ansi(&segs.ctx_bar_wide);
+        assert!(ctx_plain.contains("] 12.2% (128.2K/1.0M)"), "{}", ctx_plain);
         assert!(segs.tok_details_wide.contains("5.6K in"));
         assert!(segs.tok_details_wide.contains("120 out"));
         assert!(segs.tok_details_wide.contains("131.8K cache"));

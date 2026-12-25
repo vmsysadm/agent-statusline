@@ -13,8 +13,8 @@ High-performance Rust status lines for **Antigravity CLI** (`agy-statusline`) an
 ## ASCII Preview (Claude Code, 150 cols)
 
 ```text
-! YOLO | MOD: Opus 5.5 (xhigh)               | CTX: [==             ]12.8% (128.2K/1.0M)                         $1.23 | LOC: +156 -23 | TIME: 45m
-DIR: ~/my-project | GIT: main | ID: 3f9c2a71 | TOK: (5.6K in/1.2K out/117.8K cache/4.8K write) 91% hit       [=    ]24% 5h 2h5m [==   ]41% 7d 3d4h
+! YOLO | MOD: Opus 5.5 (xhigh)               | CTX: [==             ] 12.8% (128.2K/1.0M)                         $1.23 | LOC: +156 -23 | TIME: 45m
+DIR: ~/my-project | GIT: main | ID: 3f9c2a71 | TOK: (5.6K in/1.2K out/117.8K cache/4.8K write) 91% hit      [=    ] 24% 5h 2h5m  [==   ] 41% 7d 3d4h
 ```
 
 ## Architecture

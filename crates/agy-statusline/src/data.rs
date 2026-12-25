@@ -118,6 +118,26 @@ pub(crate) struct InputData {
     pub(crate) cost: Option<Cost>,
 }
 
+impl InputData {
+    /// Active working directory, falling back to `workspace.current_dir` and `workspace.project_dir`.
+    pub(crate) fn current_dir(&self) -> &str {
+        self.cwd
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.workspace
+                    .as_ref()
+                    .and_then(|w| w.current_dir.as_deref().filter(|s| !s.is_empty()))
+            })
+            .or_else(|| {
+                self.workspace
+                    .as_ref()
+                    .and_then(|w| w.project_dir.as_deref().filter(|s| !s.is_empty()))
+            })
+            .unwrap_or("")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct MatchedQuota {
     pub(crate) key: String,

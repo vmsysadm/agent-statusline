@@ -137,12 +137,12 @@ pub fn make_bar(
     use_ascii: bool,
 ) -> String {
     let pct_int = pct.clamp(0.0, 100.0);
-    let mut filled = ((pct_int * len as f64) / 100.0).round() as usize;
-    if pct_int > 0.0 && filled == 0 {
-        filled = 1;
-    }
 
     if use_ascii {
+        let mut filled = ((pct_int * len as f64) / 100.0).round() as usize;
+        if pct_int > 0.0 && filled == 0 {
+            filled = 1;
+        }
         let empty = len.saturating_sub(filled);
         let mut bar = String::with_capacity(len + fill_color.len() + reset.len() + 2);
         bar.push('[');
@@ -157,7 +157,12 @@ pub fn make_bar(
         bar.push(']');
         bar
     } else {
-        let remainder = ((pct_int * len as f64) % 100.0).floor() as usize;
+        let mut scaled = (pct_int * len as f64).round() as usize;
+        if pct_int > 0.0 && scaled == 0 {
+            scaled = 1;
+        }
+        let filled = scaled / 100;
+        let remainder = scaled % 100;
 
         let block_full = '\u{2588}';
         let block_dark = '\u{2593}';
@@ -170,7 +175,7 @@ pub fn make_bar(
                 bar.push_str(fill_color);
                 bar.push(block_full);
                 bar.push_str(reset);
-            } else if i == filled {
+            } else if i == filled && remainder > 0 {
                 let partial_block = if remainder >= 75 {
                     block_dark
                 } else if remainder >= 50 {
@@ -181,7 +186,6 @@ pub fn make_bar(
                 bar.push_str(fill_color);
                 bar.push(partial_block);
                 bar.push_str(reset);
-                bar.push_str(fg_gray);
             } else {
                 bar.push_str(fg_gray);
                 bar.push(block_light);
@@ -202,6 +206,19 @@ mod tests {
         assert_eq!(visible_len(&make_bar(100.0, 5, "", "", "", false)), 5);
         assert_eq!(make_bar(50.0, 6, "", "", "", true), "[===   ]");
         assert_eq!(make_bar(4.2, 15, "", "", "", true), "[=              ]");
+
+        // 0% renders only gray empty cells (no fill_color bleed).
+        let zero = make_bar(0.0, 4, "<F>", "<G>", "<R>", false);
+        assert!(!zero.contains("<F>"), "0% bar should not use fill color: {}", zero);
+        assert_eq!(zero, "<G>░<R><G>░<R><G>░<R><G>░<R>");
+
+        // 74% on 5 cells = 3.70 cells -> 3 full + 1 medium partial + 1 empty, no dangling color.
+        let b74 = make_bar(74.0, 5, "<F>", "<G>", "<R>", false);
+        assert_eq!(b74, "<F>█<R><F>█<R><F>█<R><F>▒<R><G>░<R>");
+
+        // 93% on 5 cells = 4.65 cells -> 4 full + 1 medium partial, ends cleanly with reset.
+        let b93 = make_bar(93.0, 5, "<F>", "<G>", "<R>", false);
+        assert_eq!(b93, "<F>█<R><F>█<R><F>█<R><F>█<R><F>▒<R>");
     }
 
     #[test]
