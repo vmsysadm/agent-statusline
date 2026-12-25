@@ -127,6 +127,12 @@ pub fn format_seconds(s: u64) -> String {
     }
 }
 
+/// Strip ASCII and Unicode control characters (including ESC, BEL, CR, LF, and C1 controls)
+/// from untrusted text such as directory names or git branches before writing to a terminal.
+pub fn sanitize_terminal_text(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
 /// The visible text of a string, with ANSI SGR escape sequences removed.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -172,6 +178,15 @@ mod tests {
             visible_len(&truncate_to_visible_width("\x1b[31mHello World\x1b[0m", 5)),
             5
         );
+    }
+
+    #[test]
+    fn test_sanitize_terminal_text() {
+        assert_eq!(
+            sanitize_terminal_text("my-repo\x1b]52;c;abc\x07\r\n\u{009b}31m"),
+            "my-repo]52;c;abc31m"
+        );
+        assert_eq!(sanitize_terminal_text("🔆 code2/main"), "🔆 code2/main");
     }
 
     #[test]

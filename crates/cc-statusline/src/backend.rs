@@ -1,10 +1,11 @@
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 const READ_TIMEOUT: Duration = Duration::from_millis(300);
+const MAX_SSE_BYTES: u64 = 256 * 1024;
 
 /// Parsed performance snapshot from a local Basalt/Strata backend.
 #[derive(Debug, Default, PartialEq)]
@@ -19,15 +20,40 @@ pub(crate) struct BackendMetrics {
     pub(crate) active: bool,
 }
 
+/// True when `ip` is loopback, RFC1918 private, link-local, Tailscale CGNAT (`100.64.0.0/10`),
+/// or IPv6 unique-local/link-local. Prevents leaking plaintext HTTP bearer tokens to public hosts.
+fn is_local_or_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (b & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            let s0 = v6.segments()[0];
+            v6.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Parse an `http://host:port` (or `http://host`) base URL into `(host, port)`.
-/// Returns `None` for HTTPS or invalid URLs so Anthropic cloud endpoints are never probed.
+/// Returns `None` for HTTPS, userinfo, control/whitespace characters, or invalid URLs
+/// so Anthropic cloud endpoints are never probed and HTTP headers cannot be injected.
 fn parse_http_host_port(base_url: &str) -> Option<(String, u16)> {
     let rest = base_url.trim().strip_prefix("http://")?;
     let authority = rest.split('/').next()?.trim();
-    if authority.is_empty() {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return None;
     }
     if let Some((host, port_str)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return None;
+        }
         let port = port_str.parse::<u16>().ok()?;
         Some((host.to_string(), port))
     } else {
@@ -94,25 +120,31 @@ pub(crate) fn parse_basalt_state(json_str: &str, session_start_ts: Option<f64>) 
 }
 
 /// Probe a local Basalt backend's `/api/state/stream` SSE endpoint and return the first snapshot.
-/// Gracefully returns `None` on timeout, 404 (e.g., Strata), auth failure, or non-HTTP URL.
+/// Gracefully returns `None` on timeout, 404 (e.g., Strata), auth failure, public IP, or non-HTTP URL.
 pub(crate) fn fetch_metrics(base_url: &str, token: Option<&str>, session_start_ts: Option<f64>) -> Option<BackendMetrics> {
     let (host, port) = parse_http_host_port(base_url)?;
-    let addr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
+    let addr = (host.as_str(), port)
+        .to_socket_addrs()
+        .ok()?
+        .find(|a| is_local_or_private_ip(a.ip()))?;
+
+    let auth_header = match token.filter(|t| !t.is_empty()) {
+        Some(t) if t.chars().any(|c| c.is_control()) => return None,
+        Some(t) => format!("Authorization: Bearer {}\r\n", t),
+        None => String::new(),
+    };
+
     let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).ok()?;
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONNECT_TIMEOUT));
 
-    let auth_header = match token.filter(|t| !t.is_empty()) {
-        Some(t) => format!("Authorization: Bearer {}\r\n", t),
-        None => String::new(),
-    };
     let req = format!(
         "GET /api/state/stream HTTP/1.1\r\nHost: {}:{}\r\n{}Connection: close\r\n\r\n",
         host, port, auth_header
     );
     stream.write_all(req.as_bytes()).ok()?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_SSE_BYTES));
     let mut status_line = String::new();
     reader.read_line(&mut status_line).ok()?;
     if !status_line.contains(" 200 ") {
@@ -152,6 +184,24 @@ mod tests {
         assert_eq!(parse_http_host_port("http://192.168.122.1:51847/"), Some(("192.168.122.1".into(), 51847)));
         assert_eq!(parse_http_host_port("http://localhost"), Some(("localhost".into(), 80)));
         assert_eq!(parse_http_host_port("https://api.anthropic.com"), None);
+        // Reject CRLF header injection, whitespace, and userinfo.
+        assert_eq!(parse_http_host_port("http://127.0.0.1:8080\r\nX-Bad: 1"), None);
+        assert_eq!(parse_http_host_port("http://user:pass@127.0.0.1:8080"), None);
+        assert_eq!(parse_http_host_port("http://:8080"), None);
+    }
+
+    #[test]
+    fn test_is_local_or_private_ip() {
+        assert!(is_local_or_private_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_local_or_private_ip("192.168.122.53".parse().unwrap()));
+        assert!(is_local_or_private_ip("10.0.0.5".parse().unwrap()));
+        assert!(is_local_or_private_ip("100.100.100.100".parse().unwrap())); // Tailscale CGNAT
+        assert!(is_local_or_private_ip("::1".parse().unwrap()));
+        assert!(is_local_or_private_ip("fd00::1".parse().unwrap()));
+
+        assert!(!is_local_or_private_ip("8.8.8.8".parse().unwrap()));
+        assert!(!is_local_or_private_ip("1.1.1.1".parse().unwrap()));
+        assert!(!is_local_or_private_ip("2606:4700::1".parse().unwrap()));
     }
 
     #[test]

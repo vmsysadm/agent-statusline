@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Fallback width for a run outside Claude Code, which always exports `COLUMNS`.
 const DEFAULT_COLS: usize = 80;
+const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 
 /// Read an environment variable, treating empty as unset.
 fn env_nonempty(key: &str) -> Option<String> {
@@ -20,7 +21,7 @@ fn env_nonempty(key: &str) -> Option<String> {
 
 fn main() {
     let mut input = String::new();
-    let _ = io::stdin().read_to_string(&mut input);
+    let _ = io::stdin().take(MAX_STDIN_BYTES).read_to_string(&mut input);
 
     // Garbage in degrades to a default line rather than an error: Claude Code blanks the status
     // line on a non-zero exit.

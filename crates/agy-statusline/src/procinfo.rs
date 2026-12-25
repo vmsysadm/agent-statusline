@@ -22,7 +22,7 @@ pub(crate) struct ProcessEntry {
 ///
 /// Index 0 is the statusline process itself. The walk stops at the root, at a cycle, or
 /// at `max_depth` entries, whichever comes first. An unreadable link ends the walk.
-#[cfg(windows)]
+#[cfg(all(windows, target_pointer_width = "64"))]
 pub(crate) fn ancestry(max_depth: usize) -> Vec<ProcessEntry> {
     let mut chain = Vec::new();
     let mut pid = std::process::id();
@@ -43,7 +43,7 @@ pub(crate) fn ancestry(max_depth: usize) -> Vec<ProcessEntry> {
     chain
 }
 
-#[cfg(not(windows))]
+#[cfg(not(all(windows, target_pointer_width = "64")))]
 pub(crate) fn ancestry(_max_depth: usize) -> Vec<ProcessEntry> {
     Vec::new()
 }
@@ -96,8 +96,8 @@ pub(crate) fn executable_stem(cmdline: &str) -> Option<String> {
 /// Read a process's parent pid and command line.
 ///
 /// Uses `NtQueryInformationProcess` to reach the PEB, then `ReadProcessMemory` to pull
-/// `ProcessParameters->CommandLine` out of it. Struct offsets are the x64 layout.
-#[cfg(windows)]
+/// `ProcessParameters->CommandLine` out of it. Struct offsets are the 64-bit Windows layout.
+#[cfg(all(windows, target_pointer_width = "64"))]
 unsafe fn read_process_info(pid: u32) -> Option<(u32, Option<String>)> {
     use std::ffi::c_void;
     use std::mem;

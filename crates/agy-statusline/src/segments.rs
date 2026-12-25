@@ -268,10 +268,10 @@ impl Segments {
             .and_then(|m| m.effort.clone().or_else(|| m.effort_level.clone()))
             .unwrap_or_default();
 
-        let base_model = if !model_id.is_empty() {
-            model_id
-        } else {
+        let base_model = if !model_name.is_empty() {
             model_name
+        } else {
+            model_id
         };
         let clean_base = if !base_model.is_empty() {
             base_model.split('(').next().unwrap_or("").trim()
@@ -574,6 +574,12 @@ mod tests {
     #[test]
     fn test_context_window_with_current_usage() {
         let data = InputData {
+            model: Some(crate::data::Model {
+                id: Some("MODEL_INTERNAL_ID".to_string()),
+                display_name: Some("Gemini Neon (High)".to_string()),
+                effort: Some("high".to_string()),
+                effort_level: None,
+            }),
             context_window: Some(crate::data::ContextWindow {
                 total_input_tokens: Some(128164),
                 total_output_tokens: Some(46300),
@@ -590,6 +596,8 @@ mod tests {
         let cfg = crate::config::Config::default();
         let theme = Theme::new(&data, &cfg);
         let segs = Segments::new(&data, &theme, "", false);
+        assert!(segs.m_wide.contains("Gemini Neon (high)"));
+        assert!(!segs.m_wide.contains("MODEL_INTERNAL_ID"));
         assert!(segs.ctx_bar_wide.contains("12.2%"));
         assert!(segs.ctx_bar_wide.contains("128.2K/1.0M"));
         assert!(segs.tok_details_wide.contains("5.6K in"));

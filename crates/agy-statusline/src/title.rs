@@ -134,7 +134,7 @@ pub(crate) fn build_terminal_title_sequence(
 
     let pulse = pulse_from_clock(title_cfg.map(|t| t.pulse).unwrap_or(true));
     let icon = get_title_icon(data, activity, pulse);
-    let ws = get_workspace_name(data, home_path);
+    let ws = statusline_core::ansi::sanitize_terminal_text(get_workspace_name(data, home_path));
 
     // Use ECMA-48 String Terminator (ESC \) instead of BEL (\x07)
     // BEL triggers audio/visual tab notifications in WezTerm
@@ -142,7 +142,7 @@ pub(crate) fn build_terminal_title_sequence(
 
     if title_cfg.map(|t| t.osc7_cwd).unwrap_or(false) {
         if let Some(cwd) = data.cwd.as_deref() {
-            let normalized = cwd.replace('\\', "/");
+            let normalized = statusline_core::ansi::sanitize_terminal_text(&cwd.replace('\\', "/"));
             seq.push_str(&format!("\x1b]7;file:///{}\x1b\\", normalized));
         }
     }
@@ -409,5 +409,15 @@ mod tests {
 
         cfg.terminal_title.as_mut().unwrap().enabled = false;
         assert!(build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).is_none());
+
+        // Untrusted directory names must not inject ESC/BEL to break out of OSC 0/7.
+        cfg.terminal_title.as_mut().unwrap().enabled = true;
+        cfg.terminal_title.as_mut().unwrap().osc7_cwd = true;
+        data.cwd = Some(under_home(&["evil\x1b\\injected\x07"]));
+        data.agent_state = Some("idle".to_string());
+        let seq = build_terminal_title_sequence(&data, &cfg, &fake_home(), &activity).unwrap();
+        assert!(!seq.contains('\x07'));
+        // Only the two OSC openers (\x1b]) and two ST terminators (\x1b\\) may contain ESC.
+        assert_eq!(seq.matches('\x1b').count(), 4);
     }
 }

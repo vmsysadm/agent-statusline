@@ -45,9 +45,11 @@ fn report_title(
     .to_string()
 }
 
+const MAX_STDIN_BYTES: u64 = 1024 * 1024;
+
 fn main() {
     let mut input = String::new();
-    let _ = io::stdin().read_to_string(&mut input);
+    let _ = io::stdin().take(MAX_STDIN_BYTES).read_to_string(&mut input);
 
     // Single-pass JSON: parse once, detect YOLO, then consume
     let raw_val: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();

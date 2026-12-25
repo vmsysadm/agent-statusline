@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::ansi::sanitize_terminal_text;
+
 /// Parse the contents of a git `HEAD` file into a branch name, or a short hash when detached.
 fn parse_head(content: &str) -> Option<String> {
     let trimmed = content.trim();
     if let Some(r) = trimmed.strip_prefix("ref: ") {
         let r = r.trim();
-        return Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string());
+        let name = sanitize_terminal_text(r.strip_prefix("refs/heads/").unwrap_or(r));
+        return (!name.is_empty()).then_some(name);
     }
     if trimmed.len() >= 7 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Some(trimmed[..7].to_string());
@@ -84,12 +87,12 @@ pub fn get_shortened_path(path: &str, max_len: usize, home_path: &str) -> String
         if short_path == "~" {
             "~".to_string()
         } else {
-            leaf()
+            sanitize_terminal_text(&leaf())
         }
     } else if short_path.chars().count() > max_len {
-        format!("...{}", leaf())
+        format!("...{}", sanitize_terminal_text(&leaf()))
     } else {
-        short_path
+        sanitize_terminal_text(&short_path)
     }
 }
 
@@ -102,7 +105,10 @@ pub fn format_branch(
     reset: &str,
 ) -> String {
     if let Some(name) = branch {
-        let mut b_name = name.to_string();
+        let mut b_name = sanitize_terminal_text(name);
+        if b_name.is_empty() {
+            return String::new();
+        }
         if max_len > 0 && b_name.chars().count() > max_len {
             b_name = format!("{}..", b_name.chars().take(max_len).collect::<String>());
         }
